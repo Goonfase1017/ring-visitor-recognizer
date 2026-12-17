@@ -12,6 +12,7 @@
 <nav aria-label="Account"><a class="button" href="/signin">Sign in</a> <a class="button primary" href="/signup">Create account</a></nav></header>
 
 <h1>Security</h1>
+<p class="muted">Updated December 17, 2026.</p>
 <section><h2>Architecture</h2><p>Visitor Recognizer is a single Node.js service hosted on Render in the United States, with a Postgres database hosted by Neon on AWS us-east-2 (United States), connected over TLS. It connects to Ring only through Ring's official Partner API (oauth.ring.com and api.amazonvision.com) using each customer's own authorization. Face detection and matching run inside the service; no external face-recognition API is used.</p></section>
 <section><h2>Protections</h2><ul>
 <li>TLS for all traffic; HSTS.</li>
@@ -22,6 +23,19 @@
 <li>Strict Content-Security-Policy and no third-party scripts.</li>
 <li>Automated dependency auditing and tests on every change; Dependabot updates.</li>
 <li>Operator access is limited to the service owner; there is no staff tool to view customer snapshots or templates.</li></ul></section>
+<section id="biometric"><h2>Biometric data handling</h2><ul>
+<li>Face templates are created only after the customer turns on facial recognition with its own consent and confirms, for each enrollee, that the enrollee received written notice and gave informed written consent. Enrollment photos are processed in memory and never stored.</li>
+<li>Templates are stored only in the Neon database, encrypted with AES-256-GCM using a key held only in the server environment, and are readable only by the service when processing that customer's own snapshots. There is no API, export or staff tool that returns a template.</li>
+<li>Templates computed for faces of people who are not enrolled exist only in server memory during the comparison, are zeroed and discarded immediately afterwards, and are never written to storage, disk or logs.</li>
+<li>Automatic deletion runs every hour: templates 30 days after the last Ring connection is removed or one year after the last sign-in; arrivals and snapshots 30 days after the arrival. Customer deletions are immediate; enrollee requests are completed within 30 days.</li></ul></section>
+<section id="biometric-reviews"><h2>Biometric security reviews</h2>
+<p>The operator performs an internal security review of biometric data handling <strong>every quarter</strong> (January, April, July and October) and <strong>before any release that changes face processing, storage, access or deletion</strong>. Each review covers:</p><ul>
+<li><strong>Storage:</strong> templates exist only in the encrypted visitors table; no templates in arrivals, logs, exports or backups beyond the database provider's 6-hour change history; encryption key rotation status.</li>
+<li><strong>Access controls:</strong> who holds production, database and hosting credentials (owner only); whether multi-factor sign-in is on for Render, Neon and GitHub; per-account access checks in code and tests.</li>
+<li><strong>Processing:</strong> face processing runs only with consent and enrolled people, only for allowed states, and non-enrolled templates are not persisted; automated tests cover this.</li>
+<li><strong>Deletion:</strong> the hourly retention job ran, deletion and enrollee requests in the deletion log were completed on time, and spot checks confirm deleted templates are gone.</li>
+<li><strong>Dependencies:</strong> results of automated dependency audits and updates.</li></ul>
+<p>Findings and fixes are recorded in a dated review log kept by the operator.</p></section>
 <section><h2>Reporting a vulnerability</h2><p>Email <a href="mailto:mussadrammeh@protonmail.com">mussadrammeh@protonmail.com</a> with “Security” in the subject. We acknowledge within 3 business days and aim to fix critical issues within 7 days. Please don't access other people's data while testing.</p></section>
 <section><h2>Incident response</h2><p>If we learn of unauthorized access to customer data we will contain it, rotate affected keys and tokens, notify affected customers and Ring without undue delay and within 72 hours of confirming it, and notify authorities where the law requires.</p></section>
 

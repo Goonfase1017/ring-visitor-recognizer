@@ -77,7 +77,13 @@ def detect_haar(img_bgr):
     return [([int(v) for v in b], 1.0, None) for b in boxes]
 
 
-found = detect_yunet(bgr) if os.path.exists(yunet_path) else detect_haar(bgr)
+# With recognition off (embed false) no face detection or other face processing runs at all.
+if not opts.get("embed"):
+    found = []
+elif os.path.exists(yunet_path):
+    found = detect_yunet(bgr)
+else:
+    found = detect_haar(bgr)
 found.sort(key=lambda f: f[0][2] * f[0][3], reverse=True)
 # Ignore detections far smaller than the main face (background false positives, posters).
 if found:
