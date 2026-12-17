@@ -50,7 +50,17 @@ export function loadConfig() {
     UNCLAIMED_TOKEN_TTL_MINUTES: Number(env.UNCLAIMED_TOKEN_TTL_MINUTES) || 15,
 
     // Recognition
-    RECOGNITION_THRESHOLD: Number(env.RECOGNITION_THRESHOLD) || 0.75,
+    // Cosine similarity between aligned MobileFaceNet templates. Calibrated 2026-12-17 on public-domain
+    // portraits (same person, different photos: 0.70-0.82; doorbell-style degraded frames: >= 0.70;
+    // different people: <= 0.28). 0.5 leaves room for real doorbell angles and lighting.
+    RECOGNITION_THRESHOLD: Number(env.RECOGNITION_THRESHOLD) || 0.5,
+    // The best enrolled name must beat the next-best enrolled name by this much, or the face is Unknown.
+    RECOGNITION_MARGIN: env.RECOGNITION_MARGIN !== undefined && env.RECOGNITION_MARGIN !== "" ? Number(env.RECOGNITION_MARGIN) : 0.05,
+    // Face templates are deleted this many days after the customer's last Ring connection is removed
+    // (unless they connect Ring again first).
+    TEMPLATE_UNLINKED_DAYS: Number(env.TEMPLATE_UNLINKED_DAYS) || 30,
+    // Arrivals stuck in "processing" (e.g. server restarted mid-way) are closed after this long.
+    PROCESSING_TIMEOUT_MS: Number(env.PROCESSING_TIMEOUT_MS) || 10 * 60_000,
     // Facial recognition is not offered for cameras Ring reports in these US states (biometric laws
     // that require the enrolled person's own written release). Arrival log still works there.
     RECOGNITION_BLOCKED_STATES: (env.RECOGNITION_BLOCKED_STATES ?? "IL,TX,WA")

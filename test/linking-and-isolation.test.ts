@@ -120,12 +120,12 @@ test("per-user isolation: templates, events, snapshots and deletes never cross a
   assert.equal((await linkViaRing(ben, B, "ben.partner@example.com")).status, 200);
 
   // Ann turns on recognition and enrolls Alice. Ben does not enroll anyone.
-  assert.equal((await ann.api("POST", "/visitors", { name: "Alice", method: "in person", attest: true, imageData: "data:image/jpeg;base64," + Buffer.from("FACES:alice").toString("base64") })).status, 403, "enrollment requires consent");
+  assert.equal((await ann.api("POST", "/visitors", { name: "Alice", method: "signed release", attest: true, consentVersion: "2026-12-17", imageData: "data:image/jpeg;base64," + Buffer.from("FACES:alice").toString("base64") })).status, 403, "enrollment requires consent");
   assert.equal((await ann.api("POST", "/consent", { agree: false, version: "2026-11-14" })).status, 400);
   assert.equal((await ann.api("POST", "/consent", { agree: true, version: "2026-11-14" })).status, 200);
-  assert.equal((await ann.api("POST", "/visitors", { name: "Alice", method: "in person", attest: false, imageData: "data:image/jpeg;base64," + Buffer.from("FACES:alice").toString("base64") })).status, 400, "attestation required");
-  assert.equal((await ann.api("POST", "/visitors", { name: "Group", method: "in person", attest: true, imageData: "data:image/jpeg;base64," + Buffer.from("FACES:alice,bob").toString("base64") })).status, 422, "one face only");
-  const enrolled = await ann.api("POST", "/visitors", { name: "Alice", method: "in person", attest: true, imageData: "data:image/jpeg;base64," + Buffer.from("FACES:alice").toString("base64") });
+  assert.equal((await ann.api("POST", "/visitors", { name: "Alice", method: "signed release", attest: false, consentVersion: "2026-12-17", imageData: "data:image/jpeg;base64," + Buffer.from("FACES:alice").toString("base64") })).status, 400, "attestation required");
+  assert.equal((await ann.api("POST", "/visitors", { name: "Group", method: "signed release", attest: true, consentVersion: "2026-12-17", imageData: "data:image/jpeg;base64," + Buffer.from("FACES:alice,bob").toString("base64") })).status, 422, "one face only");
+  const enrolled = await ann.api("POST", "/visitors", { name: "Alice", method: "signed release", attest: true, consentVersion: "2026-12-17", imageData: "data:image/jpeg;base64," + Buffer.from("FACES:alice").toString("base64") });
   assert.equal(enrolled.status, 201);
 
   // Alice walks up to BOTH doors.
@@ -147,7 +147,7 @@ test("per-user isolation: templates, events, snapshots and deletes never cross a
 
   // Ben turns on recognition but enrolls nobody: Alice is still never identified at his door.
   await ben.api("POST", "/consent", { agree: true, version: "2026-11-14" });
-  await ben.api("POST", "/visitors", { name: "Carol", method: "in person", attest: true, imageData: "data:image/jpeg;base64," + Buffer.from("FACES:carol").toString("base64") });
+  await ben.api("POST", "/visitors", { name: "Carol", method: "signed release", attest: true, consentVersion: "2026-12-17", imageData: "data:image/jpeg;base64," + Buffer.from("FACES:carol").toString("base64") });
   await webhook(event(B.accountId, "button_press", B.devices[0].id));
   await new Promise((r) => setTimeout(r, 50));
   await app.ctx.processor.idle();
@@ -165,7 +165,7 @@ test("per-user isolation: templates, events, snapshots and deletes never cross a
   assert.equal((await ben.api("GET", annSnap)).status, 404);
   assert.equal((await ben.api("DELETE", `/visitors/${enrolled.json.id}`)).status, 404);
   assert.equal((await ben.api("DELETE", `/events/${annEvents[0].id}`)).status, 404);
-  assert.equal((await ben.api("POST", "/visitors", { name: "x", method: "in person", attest: true, eventId: annEvents[0].id })).status, 404);
+  assert.equal((await ben.api("POST", "/visitors", { name: "x", method: "signed release", attest: true, consentVersion: "2026-12-17", eventId: annEvents[0].id })).status, 404);
   assert.equal((await ann.api("GET", "/visitors")).json.length, 1);
 
   // Unauthenticated access is refused

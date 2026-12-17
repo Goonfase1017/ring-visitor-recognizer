@@ -2,7 +2,6 @@
 (function () {
   const $ = (id) => document.getElementById(id);
   let me = null;
-  let objectUrls = [];
 
   function el(tag, attrs, ...children) {
     const n = document.createElement(tag);
@@ -137,34 +136,44 @@
   const STATUS = {
     recognized: ["Recognized", "recognized"],
     unknown: ["Unknown person", "unknown"],
+    processing: ["New arrival · getting snapshot…", "unknown"],
     no_face: ["No face seen", "unknown"],
     logged: ["Arrival", "unknown"],
     encrypted: ["Encrypted video", "warn"],
     unavailable: ["No snapshot", "warn"],
   };
+  // Snapshots are cached per URL so auto-refresh doesn't re-download or flicker unchanged images.
+  const snapCache = new Map();
   async function loadSnapshot(img, url) {
+    if (snapCache.has(url)) { img.src = snapCache.get(url); return; }
     try {
       const res = await fetch(url, { credentials: "same-origin" });
       if (!res.ok) return;
       const u = URL.createObjectURL(await res.blob());
-      objectUrls.push(u);
+      snapCache.set(url, u);
       img.src = u;
     } catch { /* ignore */ }
   }
+  let shownIds = null;
+  let liveNote = "";
+  let liveNoteUntil = 0;
   async function loadEvents() {
     const list = await api("/events");
-    objectUrls.forEach((u) => URL.revokeObjectURL(u));
-    objectUrls = [];
     const box = $("events");
+    const keep = new Set(list.map((e) => e.snapshotUrl).filter(Boolean));
+    for (const [url, u] of snapCache) if (!keep.has(url)) { URL.revokeObjectURL(u); snapCache.delete(url); }
+    const fresh = shownIds ? list.filter((e) => !shownIds.has(e.id)) : [];
+    shownIds = new Set(list.map((e) => e.id));
     box.replaceChildren();
     if (!list.length) {
-      box.append(el("p", { class: "muted" }, "No arrivals yet. They appear here after a doorbell press or motion on a shared camera."));
+      box.append(el("p", { class: "muted" }, "No arrivals yet. They appear here automatically after a doorbell press or motion on a shared camera."));
       return;
     }
+    if (fresh.length) { liveNote = fresh.length === 1 ? "New arrival just now" : `${fresh.length} new arrivals just now`; liveNoteUntil = Date.now() + 15000; }
     for (const ev of list) {
       const [label, cls] = STATUS[ev.status] || ["Arrival", "unknown"];
       const what = ev.kind === "button_press" ? "Doorbell press" : `Motion${ev.subType && ev.subType !== "motion" ? ` (${ev.subType.replace(/_/g, " ")})` : ""}`;
-      const card = el("article", { class: "event" });
+      const card = el("article", { class: "event" + (fresh.some((f) => f.id === ev.id) ? " new" : "") });
       if (ev.snapshotUrl) {
         const img = el("img", { alt: `Snapshot from ${ev.device} at ${fmt(ev.at)}` });
         card.append(img);
@@ -188,6 +197,42 @@
       box.append(card);
     }
   }
+
+  // ---- auto-refresh ---------------------------------------------------------------------------
+  // Polls a small change marker every 5 s (2 s while an arrival is still being processed) and
+  // reloads the list only when something changed. Backs off while the server is waking up
+  // (Render free tier) or the network is down, and catches up as soon as it answers again.
+  let marker = null;
+  let failures = 0;
+  let pollTimer = null;
+  function schedulePoll(ms) {
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(poll, ms);
+  }
+  async function poll() {
+    if (document.hidden) return schedulePoll(15000);
+    let next = 5000;
+    try {
+      const res = await fetch("/api/events/changes", { credentials: "same-origin", cache: "no-store" });
+      if (res.status === 401) { location.href = "/signin?next=/app"; return; }
+      if (!res.ok) throw new Error("status " + res.status);
+      const c = await res.json();
+      const recovered = failures > 0;
+      failures = 0;
+      if ((marker !== null && c.marker !== marker) || recovered) await loadEvents();
+      marker = c.marker;
+      if (c.processing) next = 2000;
+      $("live").textContent = Date.now() < liveNoteUntil ? liveNote : `Updating automatically · checked ${new Date().toLocaleTimeString()}`;
+    } catch {
+      failures++;
+      $("live").textContent = "Reconnecting…";
+      next = Math.min(30000, 3000 * failures);
+    }
+    schedulePoll(next);
+  }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) schedulePoll(0); });
+  window.addEventListener("online", () => schedulePoll(0));
+
   async function deleteEvent(id) {
     const ok = await confirmDialog({ title: "Delete this arrival?", body: "The arrival and its snapshot will be permanently deleted.", ok: "Delete" });
     if (!ok) return;
@@ -218,10 +263,10 @@
     }
     const tbody = el("tbody");
     for (const v of list) {
-      tbody.append(el("tr", {}, el("td", {}, v.name), el("td", {}, fmt(v.enrolledAt)), el("td", {}, v.consentMethod),
+      tbody.append(el("tr", {}, el("td", {}, v.name), el("td", {}, fmt(v.enrolledAt)), el("td", {}, `${v.consentMethod}${v.consentAt ? " · " + fmt(v.consentAt) : ""}`),
         el("td", {}, el("button", { type: "button", class: "danger", onclick: () => deleteVisitor(v) }, `Delete ${v.name}`))));
     }
-    box.append(el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, "Name"), el("th", {}, "Enrolled"), el("th", {}, "How they agreed"), el("th", {}, el("span", { class: "muted" }, "Action")))), tbody));
+    box.append(el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, "Name"), el("th", {}, "Enrolled"), el("th", {}, "Written consent"), el("th", {}, el("span", { class: "muted" }, "Action")))), tbody));
   }
   async function deleteVisitor(v) {
     const ok = await confirmDialog({ title: `Delete ${v.name}?`, body: `${v.name}'s face template will be permanently deleted and their name removed from past arrivals. This can't be undone.`, ok: "Delete permanently" });
@@ -247,8 +292,8 @@
   const readFile = (f) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
   $("enroll-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const body = { name: $("en-name").value.trim(), method: $("en-method").value, attest: $("en-attest").checked };
-    if (!body.attest) { flash("Confirm that this person agreed to be enrolled.", "error"); return; }
+    const body = { name: $("en-name").value.trim(), method: $("en-method").value, attest: $("en-attest").checked, consentVersion: me.enrollmentConsentVersion };
+    if (!body.attest || !body.method) { flash("Confirm that you gave this person the notice and have their written consent, and choose how they consented.", "error"); return; }
     if ($("en-event").value) body.eventId = $("en-event").value;
     else if ($("en-photo").files[0]) body.imageData = await readFile($("en-photo").files[0]);
     else { flash("Choose a photo, or pick an arrival with “Enroll this person”.", "error"); return; }
@@ -277,7 +322,7 @@
     ring_device_removed: "A camera was removed", ring_link_failed: "Ring connection attempt failed", ring_token_refresh_failed: "Ring access expired; reconnect needed",
     recognition_consent_granted: "Facial recognition turned on", recognition_consent_revoked: "Facial recognition turned off (templates deleted)",
     face_enrolled: "Person enrolled", face_deleted: "Enrolled person deleted", event_deleted: "Arrival deleted", data_exported: "Data downloaded", all_data_deleted: "All data deleted",
-    ring_account_moved_to_other_user: "Ring account connected to a different Visitor Recognizer account", recognition_expired_inactivity: "Facial recognition turned off after a year without sign-in (templates deleted)", subscription_activated: "Subscription activated", subscription_deactivated: "Subscription ended",
+    ring_account_moved_to_other_user: "Ring account connected to a different Visitor Recognizer account", recognition_expired_inactivity: "Facial recognition turned off after a year without sign-in (templates deleted)", recognition_expired_unlinked: "Face templates deleted 30 days after Ring was disconnected", face_deleted_on_enrollee_request: "Enrolled person deleted at their request", subscription_activated: "Subscription activated", subscription_deactivated: "Subscription ended",
   };
   async function loadActivity() {
     const list = await api("/activity");
@@ -298,8 +343,12 @@
       $("signout-csrf").value = me.csrf;
       $("consent-text").textContent = me.consentText;
       $("attest-text").textContent = me.attestationText;
+      $("enroll-notice").textContent = me.enrollmentNotice;
+      for (const m of me.enrollmentMethods || []) $("en-method").append(el("option", { value: m }, m));
+      if (me.supportEmail) { $("support-link").textContent = me.supportEmail; $("support-link").href = "mailto:" + me.supportEmail; }
       document.querySelectorAll(".retention").forEach((n) => (n.textContent = me.retentionDays));
       await refreshAll();
+      schedulePoll(5000);
       if (!me.tutorialDone) openTutorial();
     } catch (e) {
       flash(e.message, "error");

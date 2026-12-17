@@ -38,7 +38,7 @@ export interface RingAccount {
   refresh: string;
   devices: { id: string; name: string; e2ee?: boolean; state?: string }[];
   /** Snapshot body served for this account's devices */
-  image: string;
+  image: string | Buffer;
 }
 
 /** Local stand-in for oauth.ring.com + api.amazonvision.com that records every request. */
@@ -158,9 +158,9 @@ export async function makeStore(): Promise<Store> {
   return s;
 }
 
-export async function startApp() {
+export async function startApp(engine?: FaceEngine) {
   const store = await makeStore();
-  const faces = new FakeFaces();
+  const faces = engine ?? new FakeFaces();
   const ctx = createApp({ store, faces });
   const server = await new Promise<http.Server>((r) => { const s = ctx.app.listen(0, "127.0.0.1", () => r(s)); });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

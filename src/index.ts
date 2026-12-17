@@ -50,7 +50,14 @@ async function start() {
   setTimeout(() => void c.tokens.refreshDue().catch(() => undefined), 30_000).unref();
 }
 
-/** Automatic deletion: arrivals + snapshots after RETENTION_DAYS, logs after AUDIT_RETENTION_DAYS. */
+/**
+ * Automatic deletion (the retention policy published in the listing, Privacy Policy and Security page):
+ * - arrivals and their snapshots: RETENTION_DAYS (30) after the arrival;
+ * - enrolled people (name + face template): kept until the customer deletes them, turns recognition
+ *   off or deletes data/account; deleted automatically TEMPLATE_UNLINKED_DAYS (30) after the last Ring
+ *   connection was removed, or TEMPLATE_INACTIVITY_DAYS (365) after the last sign-in;
+ * - activity and deletion logs: AUDIT_RETENTION_DAYS; sessions: SESSION_DAYS.
+ */
 export async function retention(c: AppContext) {
   const store = c.repo.store;
   const cutoff = Date.now() - CONFIG.RETENTION_DAYS * 86400_000;
@@ -70,6 +77,28 @@ export async function retention(c: AppContext) {
     await c.repo.updateUser(u.id, { recognitionConsent: null });
     await c.repo.audit(u.id, "recognition_expired_inactivity", { templatesDeleted: templates });
     await c.repo.logDeletion(u.id, "templates_inactivity", { templates });
+  }
+  // Templates are not kept once the customer has disconnected Ring for TEMPLATE_UNLINKED_DAYS.
+  const unlinkedCutoff = Date.now() - CONFIG.TEMPLATE_UNLINKED_DAYS * 86400_000;
+  for (const u of await store.find<import("./repo").User>("users", {})) {
+    if (!u.data.ringUnlinkedAt) continue;
+    if ((await c.repo.linksForUser(u.id)).length) {
+      await c.repo.updateUser(u.id, { ringUnlinkedAt: undefined });
+      continue;
+    }
+    if (Date.parse(u.data.ringUnlinkedAt) >= unlinkedCutoff) continue;
+    const templates = await c.repo.deleteAllVisitors(u.id);
+    await c.repo.updateUser(u.id, { recognitionConsent: null, ringUnlinkedAt: undefined });
+    if (templates) {
+      await c.repo.audit(u.id, "recognition_expired_unlinked", { templatesDeleted: templates });
+      await c.repo.logDeletion(u.id, "templates_unlinked", { templates });
+    }
+  }
+  // Arrivals left "processing" by a restart are closed so the dashboard doesn't wait on them forever.
+  const stuckBefore = Date.now() - CONFIG.PROCESSING_TIMEOUT_MS;
+  for (const e of await store.find<import("./repo").ArrivalEvent>("events", { createdBefore: stuckBefore })) {
+    if (e.data.status !== "processing" || !e.userId) continue;
+    await c.repo.updateEvent(e.userId, e.id, { ...e.data, status: "unavailable", note: "Ring didn't have a snapshot for this moment." });
   }
   if (events || blobs) console.log(`Retention: deleted ${events} arrivals and ${blobs} snapshots older than ${CONFIG.RETENTION_DAYS} days.`);
 }

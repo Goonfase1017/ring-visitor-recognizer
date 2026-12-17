@@ -27,10 +27,20 @@ import { LINK_EXPIRED_MESSAGE, authPage, linkPage, linkRetryPage, linkSuccessPag
 import { WebhookHandler } from "./webhooks";
 
 export const RECOGNITION_CONSENT_TEXT =
-  "I want to turn on facial recognition. I understand that Visitor Recognizer will create a face template (a set of numbers describing facial geometry) for each person I enroll, store it encrypted in the Visitor Recognizer database (Neon on AWS, United States), and compare faces in my Ring camera snapshots only against the people I enrolled. People I have not enrolled are shown as \"Unknown\" and no template is kept for them. I can turn this off at any time, which permanently deletes all face templates.";
+  "I want to turn on facial recognition. I understand that Visitor Recognizer will create a face template (a set of numbers describing facial geometry) for each person I enroll, store it encrypted in the Visitor Recognizer database (Neon on AWS, United States), and compare faces in my Ring camera snapshots only against the people I enrolled. For people I have not enrolled, a template is computed in memory only for that comparison and discarded immediately; it is never stored. Enrollment photos are not kept. Templates are kept until I delete the person or turn this off, and are deleted automatically 30 days after I disconnect Ring or one year after my last sign-in. I can turn this off at any time, which permanently deletes all face templates.";
+
+/** Version of the per-enrollee notice and consent acknowledgement below; stored with each enrollment. */
+export const ENROLLMENT_CONSENT_VERSION = "2026-12-17";
+
+/** Notice the customer must give the person being enrolled (BIPA-style written notice). */
+export const ENROLLMENT_NOTICE =
+  "Notice to the person being enrolled: Visitor Recognizer will create a face template (biometric identifier) from your photo so the account holder's Ring camera snapshots can show your name when you arrive. The photo is not kept. The template is stored encrypted, is used only for this account holder, is never sold, shared or used to train AI, and is permanently deleted when the account holder deletes you, turns off recognition or deletes their account, 30 days after they disconnect Ring, one year after their last sign-in, or within 30 days of your own request to mussadrammeh@protonmail.com.";
 
 export const ENROLLMENT_ATTESTATION =
-  "I confirm this person has given me permission to enroll their face so this app can recognize them at my door, and that I will delete their enrollment if they ask.";
+  "I confirm that I gave this person the notice above in writing, and that they gave me their informed written consent (for example a signed release, an email or a text message) to enroll their face, or that this person is me. I will keep a record of that consent and will delete their enrollment if they withdraw it.";
+
+/** Accepted ways the enrollee gave written consent. Older enrollments may carry earlier values. */
+export const ENROLLMENT_METHODS = ["signed release", "email", "text message", "this is me"];
 
 type Authed = Request & { user?: StoredDoc<User>; sessionCsrf?: string; sessionToken?: string };
 
@@ -376,6 +386,10 @@ export function createApp({ store, faces }: AppDeps) {
       consentText: RECOGNITION_CONSENT_TEXT,
       consentVersion: RECOGNITION_CONSENT_VERSION,
       attestationText: ENROLLMENT_ATTESTATION,
+      enrollmentNotice: ENROLLMENT_NOTICE,
+      enrollmentConsentVersion: ENROLLMENT_CONSENT_VERSION,
+      enrollmentMethods: ENROLLMENT_METHODS,
+      supportEmail: CONFIG.SUPPORT_EMAIL,
       ringManageUrl: CONFIG.RING_MANAGE_URL,
       blockedStates: CONFIG.RECOGNITION_BLOCKED_STATES,
     });
@@ -424,6 +438,7 @@ export function createApp({ store, faces }: AppDeps) {
       processor.cancel({ accountId: l.id });
       await repo.deleteLink(l.id);
       await repo.deleteDevicesForAccount(uid(req), l.id);
+      if (!(await repo.linksForUser(uid(req))).length) await repo.updateUser(uid(req), { ringUnlinkedAt: new Date().toISOString() });
       await repo.audit(uid(req), "ring_disconnected_in_app", {});
       return res.json({ disconnected: true });
     }
@@ -442,6 +457,17 @@ export function createApp({ store, faces }: AppDeps) {
     note: e.note ?? null,
     snapshotUrl: e.snapshotId ? `/api/media/${e.snapshotId}` : null,
   });
+
+  /**
+   * Cheap change marker for the dashboard's auto-refresh: the browser polls this every few seconds
+   * and reloads the arrival list only when it changes (new arrival, snapshot ready, result in).
+   */
+  api.get("/events/changes", wrap(async (req, res) => {
+    const recent = await repo.events(uid(req), 25);
+    const total = await store.count("events", { userId: uid(req) });
+    const marker = sha256Hex(`${total}|` + recent.map((e) => `${e.id}:${e.data.status}:${e.data.snapshotId ?? ""}:${e.data.recognized.length}`).join(",")).slice(0, 24);
+    res.json({ marker, total, processing: recent.some((e) => e.data.status === "processing") });
+  }));
 
   api.get("/events", wrap(async (req, res) => {
     res.json((await repo.events(uid(req), 200)).map((e) => eventView(e.id, e.data)));
@@ -503,6 +529,8 @@ export function createApp({ store, faces }: AppDeps) {
         name: v.data.name,
         enrolledAt: v.data.enrolledAt,
         consentMethod: v.data.attestation.method,
+        consentAt: v.data.attestation.at,
+        consentVersion: v.data.attestation.version ?? null,
         source: v.data.source,
       }))
     );
@@ -514,8 +542,8 @@ export function createApp({ store, faces }: AppDeps) {
     const name = str(req.body?.name, 80).trim();
     const method = str(req.body?.method, 40).trim();
     if (!name) return res.status(400).json({ error: "Enter the person's name." });
-    if (req.body?.attest !== true || !["in person", "in writing", "by message", "this is me"].includes(method)) {
-      return res.status(400).json({ error: "Confirm that this person agreed to be enrolled, and how they agreed." });
+    if (req.body?.attest !== true || req.body?.consentVersion !== ENROLLMENT_CONSENT_VERSION || !ENROLLMENT_METHODS.includes(method)) {
+      return res.status(400).json({ error: "Confirm that you gave this person the notice and have their written consent, and how they consented." });
     }
     let image: Buffer | null = null;
     let source: "upload" | "arrival" = "upload";
@@ -548,10 +576,10 @@ export function createApp({ store, faces }: AppDeps) {
       name,
       template: result.faces[0].embedding,
       enrolledAt: now,
-      attestation: { method, statement: ENROLLMENT_ATTESTATION, at: now },
+      attestation: { method, statement: `${ENROLLMENT_NOTICE}\n\n${ENROLLMENT_ATTESTATION}`, at: now, version: ENROLLMENT_CONSENT_VERSION },
       source,
     });
-    await repo.audit(userId, "face_enrolled", { visitorId: id, method, source });
+    await repo.audit(userId, "face_enrolled", { visitorId: id, method, source, consentVersion: ENROLLMENT_CONSENT_VERSION });
     res.status(201).json({ id, name, enrolledAt: now });
   }));
 
@@ -627,6 +655,39 @@ export function createApp({ store, faces }: AppDeps) {
       queuedEvents: processor.pending,
       retentionDays: CONFIG.RETENTION_DAYS,
     });
+  });
+
+  /**
+   * Operator-only: an enrolled person (not a customer) asked by email to withdraw consent. Deletes
+   * every enrollment with that name in the named customer's account, removes the name from past
+   * arrivals, and records the deletion. Body: {accountEmail, name}.
+   */
+  app.post("/ops/delete-enrollee", express.json({ limit: "4kb" }), async (req, res, next) => {
+    try {
+      const supplied = (req.header("authorization") ?? "").replace(/^Bearer\s+/i, "");
+      if (!CONFIG.ADMIN_TOKEN || !supplied || !safeEqual(sha256Hex(supplied), sha256Hex(CONFIG.ADMIN_TOKEN))) {
+        return res.status(401).json({ error: "unauthorized" });
+      }
+      const email = str(req.body?.accountEmail, 254).trim();
+      const name = str(req.body?.name, 80).trim().toLowerCase();
+      if (!email || !name) return res.status(400).json({ error: "accountEmail and name are required" });
+      const user = await repo.userByEmail(email);
+      if (!user) return res.status(404).json({ error: "no such account" });
+      let deleted = 0;
+      for (const v of await repo.visitors(user.id)) {
+        if (v.data.name.trim().toLowerCase() !== name) continue;
+        await repo.deleteVisitor(user.id, v.id);
+        await stripRecognition(user.id, v.id);
+        deleted++;
+      }
+      if (deleted) {
+        await repo.audit(user.id, "face_deleted_on_enrollee_request", { templates: deleted });
+        await repo.logDeletion(user.id, "enrollee_request", { templates: deleted });
+      }
+      res.json({ deleted });
+    } catch (err) {
+      next(err);
+    }
   });
 
   // ---------------------------------------------------------------------------------------------

@@ -15,6 +15,30 @@ export interface EventJob {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * Best match for one face among the customer's enrolled templates, or null when the face should be
+ * shown as Unknown. Several enrollments may share a name (extra photos of the same person).
+ */
+export function matchFace(
+  embedding: ArrayLike<number>,
+  enrolled: { id: string; name: string; template: ArrayLike<number> }[],
+  threshold = CONFIG.RECOGNITION_THRESHOLD,
+  margin = CONFIG.RECOGNITION_MARGIN
+): { id: string; name: string; score: number } | null {
+  const bestByName = new Map<string, { id: string; name: string; score: number }>();
+  for (const v of enrolled) {
+    const score = cosineSimilarity(v.template, embedding);
+    const key = v.name.trim().toLowerCase();
+    const cur = bestByName.get(key);
+    if (!cur || score > cur.score) bestByName.set(key, { id: v.id, name: v.name, score });
+  }
+  const ranked = [...bestByName.values()].sort((a, b) => b.score - a.score);
+  const best = ranked[0];
+  if (!best || best.score < threshold) return null;
+  if (ranked[1] && best.score - ranked[1].score < margin) return null; // too close to call
+  return best;
+}
+
 export function recognitionAllowedForState(state: string | null): boolean {
   return !(state && CONFIG.RECOGNITION_BLOCKED_STATES.includes(state));
 }
@@ -106,11 +130,21 @@ export class EventProcessor {
       return;
     }
 
+    // Show the arrival right away (the dashboard polls for changes), then fill in the snapshot and
+    // recognition result once Ring has a frame for this moment.
+    const eventId = await this.repo.addEvent(userId, { ...base, status: "processing", note: "Getting the snapshot from Ring..." });
+    const save = async (e: ArrivalEvent) => {
+      if (await this.repo.event(userId, eventId)) await this.repo.updateEvent(userId, eventId, e);
+    };
+
     const componentId = job.componentIds[0] ?? device.data.componentIds[0];
     let snap: SnapshotResult | null = null;
     for (const delay of CONFIG.SNAPSHOT_RETRY_DELAYS_MS.length ? CONFIG.SNAPSHOT_RETRY_DELAYS_MS : [0]) {
       await sleep(delay); // the recording must finish before Ring can serve a frame
-      if (!(await this.repo.linkByAccount(job.accountId))) return; // unlinked while waiting
+      if (!(await this.repo.linkByAccount(job.accountId))) {
+        await this.repo.deleteEvent(userId, eventId); // unlinked while waiting
+        return;
+      }
       try {
         snap = await this.tokens.withToken(job.accountId, (tok) =>
           downloadSnapshot(tok, job.accountId, job.deviceId, job.timestampMs || Date.now(), componentId)
@@ -122,11 +156,11 @@ export class EventProcessor {
       if (snap.ok || !snap.retryable) break;
     }
     if (!snap || !snap.ok) {
-      await this.repo.addEvent(userId, { ...base, status: "unavailable", note: "Ring didn't have a snapshot for this moment." });
+      await save({ ...base, status: "unavailable", note: "Ring didn't have a snapshot for this moment." });
       return;
     }
     if (!/^image\//i.test(snap.contentType) && snap.contentType) {
-      await this.repo.addEvent(userId, { ...base, status: "encrypted", note: "This camera's video is encrypted, so the snapshot can't be read." });
+      await save({ ...base, status: "encrypted", note: "This camera's video is encrypted, so the snapshot can't be read." });
       return;
     }
 
@@ -137,37 +171,41 @@ export class EventProcessor {
       console.warn("Image processing unavailable:", (err as Error).message);
       // Without the image step privacy zones can't be masked, so only store the frame when there are none.
       const snapshotId = device.data.privacyZones.length ? undefined : await this.repo.putSnapshot(userId, snap.bytes);
-      await this.repo.addEvent(userId, { ...base, status: "logged", snapshotId });
+      await save({ ...base, status: "logged", snapshotId });
       return;
     }
     if (!result.decodable) {
-      await this.repo.addEvent(userId, { ...base, status: "encrypted", note: "The snapshot couldn't be read (the camera may use video encryption)." });
+      await save({ ...base, status: "encrypted", note: "The snapshot couldn't be read (the camera may use video encryption)." });
       return;
     }
     const snapshotId = result.maskedJpeg ? await this.repo.putSnapshot(userId, result.maskedJpeg) : undefined;
 
     if (!recognitionOn) {
-      await this.repo.addEvent(userId, { ...base, status: "logged", snapshotId });
+      await save({ ...base, status: "logged", snapshotId });
       return;
     }
 
-    // Match each face only against THIS user's enrolled templates. Unknown faces are counted and
-    // their templates discarded immediately: nothing is stored for people who are not enrolled.
+    // Match each face only against THIS user's enrolled templates. A face counts as a person only
+    // when its best score clears RECOGNITION_THRESHOLD and beats the best score for any other
+    // enrolled name by RECOGNITION_MARGIN. Templates computed from this snapshot (including those of
+    // people who are not enrolled) live only in memory for this comparison: they are never written to
+    // storage or logs, and are zeroed and dropped as soon as the comparison ends.
     const recognized = new Map<string, { visitorId: string; name: string; score: number }>();
     let unknown = 0;
     for (const face of result.faces) {
       if (!face.embedding) continue;
-      let best: { id: string; name: string; score: number } | null = null;
-      for (const v of visitors) {
-        const score = cosineSimilarity(v.data.template, face.embedding);
-        if (!best || score > best.score) best = { id: v.id, name: v.data.name, score };
-      }
-      if (best && best.score >= CONFIG.RECOGNITION_THRESHOLD) {
-        const prev = recognized.get(best.id);
-        if (!prev || prev.score < best.score) recognized.set(best.id, { visitorId: best.id, name: best.name, score: Number(best.score.toFixed(3)) });
+      const m = matchFace(face.embedding, visitors.map((v) => ({ id: v.id, name: v.data.name, template: v.data.template })));
+      if (m) {
+        const key = m.name.trim().toLowerCase();
+        const prev = recognized.get(key);
+        if (!prev || prev.score < m.score) recognized.set(key, { visitorId: m.id, name: m.name, score: Number(m.score.toFixed(3)) });
       } else unknown++;
     }
-    await this.repo.addEvent(userId, {
+    for (const face of result.faces) {
+      if (face.embedding) face.embedding.fill(0);
+      face.embedding = null;
+    }
+    await save({
       ...base,
       status: recognized.size ? "recognized" : result.faces.length ? "unknown" : "no_face",
       recognized: [...recognized.values()],

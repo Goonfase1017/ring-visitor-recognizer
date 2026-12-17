@@ -19,6 +19,8 @@ export interface User {
   recognitionConsent: RecognitionConsent | null;
   tutorialDone: boolean;
   lastSignInAt?: string;
+  /** Set when the customer's last Ring connection is removed; cleared once a Ring account is linked again. */
+  ringUnlinkedAt?: string;
 }
 export interface Session {
   csrf: string;
@@ -60,10 +62,12 @@ export interface Visitor {
   name: string;
   template: number[];
   enrolledAt: string;
-  attestation: { method: string; statement: string; at: string };
+  /** Customer's acknowledgement that the enrollee gave informed written consent (recorded per enrollee). */
+  attestation: { method: string; statement: string; at: string; version?: string };
   source: "upload" | "arrival";
 }
 export type EventStatus =
+  | "processing" // arrival received, snapshot / recognition still being fetched
   | "recognized" // at least one enrolled person matched
   | "unknown" // faces seen, none enrolled (shown as "Unknown")
   | "no_face"

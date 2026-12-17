@@ -32,8 +32,8 @@
   </section>
 
   <section aria-labelledby="arr-h">
-    <div class="top"><h2 id="arr-h">Arrivals</h2><button type="button" id="reload">Refresh</button></div>
-    <p class="muted small">Each doorbell press or motion event, with a snapshot. Deleted automatically after <span class="retention">30</span> days.</p>
+    <div class="top"><h2 id="arr-h">Arrivals</h2><span><span id="live" class="muted small" role="status" aria-live="polite">Updating automatically</span> <button type="button" id="reload">Refresh</button></span></div>
+    <p class="muted small">Each doorbell press or motion event, with a snapshot. New arrivals appear here automatically within a few seconds; no need to reload the page. Deleted automatically after <span class="retention">30</span> days.</p>
     <div id="events" class="grid"></div>
   </section>
 
@@ -65,11 +65,13 @@
         <label for="en-photo">Photo with only this person's face (JPEG, PNG or WebP)</label><input id="en-photo" type="file" accept="image/jpeg,image/png,image/webp">
         <input type="hidden" id="en-event">
         <p id="en-from-event" class="muted small" hidden>Using the selected arrival snapshot. <button type="button" class="link" id="en-clear">Use a photo instead</button></p>
-        <label for="en-method">How did this person agree?</label>
-        <select id="en-method"><option value="">Choose…</option><option>in person</option><option>in writing</option><option>by message</option><option>this is me</option></select>
-        <label class="check"><input type="checkbox" id="en-attest"> <span id="attest-text"></span></label>
+        <p class="small notice" id="enroll-notice"></p>
+        <label for="en-method">How did this person give written consent?</label>
+        <select id="en-method"><option value="">Choose…</option></select>
+        <label class="check"><input type="checkbox" id="en-attest" required> <span id="attest-text"></span></label>
         <button type="submit" class="primary">Enroll</button>
       </form>
+      <p class="muted small">If an enrolled person withdraws consent, delete them above: their face template is deleted immediately. Enrolled people can also email <a id="support-link" href="mailto:mussadrammeh@protonmail.com">mussadrammeh@protonmail.com</a> to have their template deleted within 30 days.</p>
       <h3>Turn off facial recognition</h3>
       <p class="muted small">Turning it off permanently deletes all enrolled faces and removes names from past arrivals. You can turn it on again later.</p>
       <button type="button" class="danger" id="revoke">Turn off and delete all face templates</button>

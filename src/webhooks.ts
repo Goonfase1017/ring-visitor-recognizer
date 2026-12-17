@@ -121,6 +121,7 @@ export class WebhookHandler {
         }
         await this.repo.deleteLink(accountId);
         const devices = await this.repo.deleteDevicesForAccount(userId, accountId);
+        if (!(await this.repo.linksForUser(userId)).length) await this.repo.updateUser(userId, { ringUnlinkedAt: new Date().toISOString() });
         await this.repo.audit(userId, "ring_integration_removed", { tokensDeleted: true, devicesRemoved: devices });
         return;
       }
