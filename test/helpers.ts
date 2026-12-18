@@ -125,6 +125,9 @@ export class MockRing {
             ]),
           });
         }
+        if (url.pathname === "/v1/accounts/me/subscriptions" && req.method === "GET") {
+          return json(200, { data: [{ id: "sub-directed-1", type: "subscriptions", attributes: { sub_type: "paid", status: "active", plan_id: "p1", expires_at: "2027-01-17T00:00:00Z", created_at: "2026-12-17T00:00:00Z" } }], meta: { time: new Date().toISOString() } });
+        }
         const m = /^\/v1\/devices\/([^/]+)\/media\/image\/download$/.exec(url.pathname);
         if (m && req.method === "POST") {
           res.writeHead(303, { Location: `http://127.0.0.1:${MOCK_PORT}/download/img?acct=${encodeURIComponent(a.accountId)}` });

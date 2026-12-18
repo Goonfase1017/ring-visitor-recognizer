@@ -157,6 +157,12 @@ test("per-user isolation: templates, events, snapshots and deletes never cross a
   assert.equal(benLatest.status, "unknown");
   assert.equal(benLatest.unknownFaces, 1);
 
+  // Plan status comes from Ring's Subscriptions API, without subscription IDs.
+  const plan = await ann.api("GET", "/subscription");
+  assert.equal(plan.json.available, true);
+  assert.deepEqual(plan.json.subscriptions, [{ type: "paid", status: "active", expiresAt: "2027-01-17T00:00:00Z" }]);
+  assert.ok(!plan.text.includes("sub-directed-1"));
+
   // Lists are scoped
   assert.deepEqual((await ann.api("GET", "/visitors")).json.map((v: any) => v.name), ["Alice"]);
   assert.deepEqual((await ben.api("GET", "/visitors")).json.map((v: any) => v.name), ["Carol"]);

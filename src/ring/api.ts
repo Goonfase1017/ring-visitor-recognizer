@@ -231,3 +231,25 @@ export async function downloadSnapshot(
   }
   return { ok: true, bytes: Buffer.from(await res.arrayBuffer()), contentType: res.headers.get("content-type") ?? "" };
 }
+
+export interface RingSubscription {
+  subType: "paid" | "trial" | string;
+  status: "active" | "inactive" | string;
+  expiresAt: string | null;
+  createdAt: string | null;
+}
+
+/** GET /v1/accounts/me/subscriptions: this customer's paid subscriptions and trials for this app (IDs are not kept). */
+export async function getSubscriptions(accessToken: string, accountId: string): Promise<RingSubscription[]> {
+  const res = await call(`${CONFIG.RING_API_BASE}/v1/accounts/me/subscriptions`, {
+    headers: headers(accountId, { Authorization: `Bearer ${accessToken}` }),
+  });
+  await expectOk(res, "GET /v1/accounts/me/subscriptions");
+  const json = (await res.json()) as any;
+  return (Array.isArray(json?.data) ? json.data : []).map((s: any) => ({
+    subType: String(s?.attributes?.sub_type ?? ""),
+    status: String(s?.attributes?.status ?? ""),
+    expiresAt: typeof s?.attributes?.expires_at === "string" ? s.attributes.expires_at : null,
+    createdAt: typeof s?.attributes?.created_at === "string" ? s.attributes.created_at : null,
+  }));
+}

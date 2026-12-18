@@ -110,11 +110,7 @@
         el("p", {}, "Your Ring account is connected. New doorbell presses and motion from the cameras you shared will appear under Arrivals automatically."),
         el("button", { type: "button", class: "primary", onclick: () => { localStorage.setItem("vr-linked-ack", fresh.key); $("linked-banner").replaceChildren(); } }, "Got it")));
     }
-    const sub = r.links.map((l) => l.subscription).find(Boolean);
-    $("plan").replaceChildren(
-      sub ? `Plan: ${sub.status === "active" ? "Active" : "Ended"}${sub.plan ? ` (${sub.plan})` : ""}, updated ${fmt(sub.since)}. ` : "Plan: Visitor Recognizer, US$5 per month per location, billed by Ring. No free trial. ",
-      "To view, change or cancel your subscription, open the Ring app and go to Ring Appstore → My Apps → Visitor Recognizer."
-    );
+    loadPlan(r).catch(() => undefined);
     for (const l of r.links) {
       const p = el("p", {}, "Connected to Ring account ", el("strong", {}, l.ringEmail), ` since ${fmt(l.linkedAt)}. `);
       if (l.status !== "active") p.append(el("span", { class: "tag warn" }, "Reconnect needed"), " Open the Ring app and connect Visitor Recognizer again from Ring Appstore → My Apps.");
@@ -136,6 +132,26 @@
       box.append(ul, el("button", { type: "button", onclick: refreshDevices }, "Refresh cameras"));
     }
   }
+  // ---- subscription (state from Ring's Subscriptions API; managed only in Ring My Apps) ---------------
+  const day = (iso) => new Date(iso).toLocaleDateString();
+  async function loadPlan(r) {
+    const price = "Visitor Recognizer costs US$5 per month per location. You buy it through the Visitor Recognizer listing in the Ring Appstore, and Ring bills you. ";
+    const manage = "To change or cancel, open the Ring app → Ring Appstore → My Apps → Visitor Recognizer. A cancellation takes effect at the end of the current billing period.";
+    let state = "";
+    if (r.links.length) {
+      const s = await api("/subscription");
+      const active = (s.subscriptions || []).filter((x) => x.status === "active");
+      const paid = active.find((x) => x.type === "paid");
+      const trial = active.find((x) => x.type === "trial");
+      if (!s.available) state = "Plan status is not available right now. ";
+      else if (paid) state = `Your plan is active${paid.expiresAt ? ` and renews on ${day(paid.expiresAt)}` : ""}. `;
+      else if (trial) state = `You are on a free trial${trial.expiresAt ? ` until ${day(trial.expiresAt)}` : ""}. It converts to the paid plan automatically when it ends; to avoid being charged, cancel in Ring My Apps before then. `;
+      else if ((s.subscriptions || []).length) state = "Your subscription has ended. To use Visitor Recognizer again, subscribe from its Ring Appstore listing. ";
+      else state = "You have no active plan. Subscribe from the Visitor Recognizer listing in the Ring Appstore. ";
+    }
+    $("plan").replaceChildren(el("strong", {}, state), price, manage);
+  }
+
   async function refreshDevices() {
     try { await api("/ring/refresh-devices", { method: "POST" }); await loadRing(); flash("Camera list updated."); } catch (e) { flash(e.message, "error"); }
   }

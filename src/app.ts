@@ -19,6 +19,7 @@ import { Linking } from "./linking";
 import { EventProcessor, recognitionAllowedForState } from "./processor";
 import { ArrivalEvent, RECOGNITION_CONSENT_VERSION, Repo, User } from "./repo";
 import { checkLinkTime, isWellFormedNonce } from "./ring/nonce";
+import { getSubscriptions, RingSubscription } from "./ring/api";
 import { verifyWebhookSignature } from "./ring/signature";
 import { TokenManager } from "./ring/tokens";
 import { encryptionEnabled, hashPassword, maskEmail, randomToken, safeEqual, sha256Hex, verifyPassword } from "./secure";
@@ -423,6 +424,28 @@ export function createApp({ store, faces }: AppDeps) {
         recognitionAvailable: recognitionAllowedForState(d.data.state),
       })),
     });
+  }));
+
+  /**
+   * Plan status from Ring's Subscriptions Query API (purchases and cancellations happen in the Ring
+   * app). Cached per customer for 5 minutes; subscription IDs are never sent to the browser.
+   */
+  const subCache = new Map<string, { at: number; value: unknown }>();
+  api.get("/subscription", wrap(async (req, res) => {
+    const hit = subCache.get(uid(req));
+    if (hit && Date.now() - hit.at < 5 * 60_000) return res.json(hit.value);
+    const links = (await repo.linksForUser(uid(req))).filter((l) => l.data.status === "active");
+    if (!links.length) return res.json({ available: false, subscriptions: [] });
+    let subs: RingSubscription[] = [];
+    try {
+      for (const l of links) subs = subs.concat(await tokens.withToken(l.id, (tok) => getSubscriptions(tok, l.id)));
+    } catch (err) {
+      console.warn("Subscriptions query failed:", (err as Error).message);
+      return res.json({ available: false, subscriptions: [] });
+    }
+    const value = { available: true, subscriptions: subs.map((s) => ({ type: s.subType, status: s.status, expiresAt: s.expiresAt })) };
+    subCache.set(uid(req), { at: Date.now(), value });
+    res.json(value);
   }));
 
   api.post("/ring/refresh-devices", wrap(async (req, res) => {
