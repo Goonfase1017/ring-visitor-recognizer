@@ -412,6 +412,7 @@ export function createApp({ store, faces }: AppDeps) {
         status: l.data.status,
         integrationStatus: l.data.integrationStatus,
         linkedAt: l.data.linkedAt,
+        subscription: l.data.subscription ? { status: l.data.subscription.type === "subscription_activated" ? "active" : "ended", plan: l.data.subscription.subType ?? null, since: l.data.subscription.at } : null,
       })),
       devices: devices.map((d) => ({
         key: sha256Hex(`${uid(req)}|${d.data.deviceId}`).slice(0, 16),

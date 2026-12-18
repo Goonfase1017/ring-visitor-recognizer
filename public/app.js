@@ -102,6 +102,19 @@
       );
       return;
     }
+    // Confirmation shown on the first visits after a new link (dismissible).
+    const fresh = r.links.find((l) => l.status === "active" && Date.now() - Date.parse(l.linkedAt) < 24 * 3600_000);
+    if (fresh && localStorage.getItem("vr-linked-ack") !== fresh.key) {
+      $("linked-banner").replaceChildren(el("div", { class: "card success", role: "status" },
+        el("h2", {}, "Account linked successfully"),
+        el("p", {}, "Your Ring account is connected. New doorbell presses and motion from the cameras you shared will appear under Arrivals automatically."),
+        el("button", { type: "button", class: "primary", onclick: () => { localStorage.setItem("vr-linked-ack", fresh.key); $("linked-banner").replaceChildren(); } }, "Got it")));
+    }
+    const sub = r.links.map((l) => l.subscription).find(Boolean);
+    $("plan").replaceChildren(
+      sub ? `Plan: ${sub.status === "active" ? "Active" : "Ended"}${sub.plan ? ` (${sub.plan})` : ""}, updated ${fmt(sub.since)}. ` : "Plan: Visitor Recognizer, US$5 per month per location, billed by Ring. No free trial. ",
+      "To view, change or cancel your subscription, open the Ring app and go to Ring Appstore → My Apps → Visitor Recognizer."
+    );
     for (const l of r.links) {
       const p = el("p", {}, "Connected to Ring account ", el("strong", {}, l.ringEmail), ` since ${fmt(l.linkedAt)}. `);
       if (l.status !== "active") p.append(el("span", { class: "tag warn" }, "Reconnect needed"), " Open the Ring app and connect Visitor Recognizer again from Ring Appstore → My Apps.");
