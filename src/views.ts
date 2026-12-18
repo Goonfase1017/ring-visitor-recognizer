@@ -94,12 +94,13 @@ function deviceList(devices: Device[]) {
 export function linkSuccessPage(devices: Device[], already = false) {
   return layout(
     already ? "Already connected" : "Account linked",
-    `<div class="card success" role="status"><h1>${already ? "Your Ring account is already connected" : "Account linked successfully"}</h1>
+    `<div class="card success" role="status"><h1>${already ? "Account linked: your Ring account is already connected" : "Account linked successfully"}</h1>
 <p>${e(APP_NAME)} can now see the cameras you shared:</p>${deviceList(devices)}
 <h2>What happens next</h2>
 <ul><li>Each doorbell press or motion event appears in your <strong>Arrivals</strong> log with a snapshot, usually within a minute.</li>
 <li>Facial recognition is <strong>off</strong>. If you want named arrivals, you can turn it on in the app and enroll people yourself.</li>
 <li>Arrivals and snapshots are deleted automatically after ${CONFIG.RETENTION_DAYS} days.</li></ul>
+<p>You can return to the Ring app now, or open your dashboard to see your arrivals.</p>
 <a class="button primary" href="/app">Go to dashboard</a></div>`
   );
 }

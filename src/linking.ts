@@ -107,6 +107,18 @@ export class Linking {
   }
 
   /**
+   * Read-only: the Ring email of the unclaimed token this nonce belongs to (from Ring's Users API at
+   * token exchange), so the Account Link page can pre-fill the email fields. Claims nothing; the email
+   * is placed only in the HTML page the server returns, never in a URL.
+   */
+  async prefillEmail(nonce: string, time: string): Promise<string | undefined> {
+    const key = CONFIG.RING_HMAC_SIGNATURE_KEY;
+    if (!key || !checkLinkTime(time).ok) return undefined;
+    const match = await this.matchPending(nonce, time, key);
+    return match?.data.email || undefined;
+  }
+
+  /**
    * Runs ONLY after the partner user is signed in. Matches the nonce against every unclaimed token
    * (constant-time), then POST + PATCH app-integrations, and claims the token for this user only
    * once Ring has accepted both. Each Visitor Recognizer account holds at most ONE Ring account.

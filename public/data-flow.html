@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data flow and architecture | Visitor Recognizer</title>
+<meta name="description" content="Visitor Recognizer is a hosted web app that works with Ring cameras: an arrival log with snapshots, plus optional, opt-in recognition of people you enroll yourself.">
+<link rel="icon" href="/logo.svg" type="image/svg+xml"><link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<main class="narrow" style="width:min(820px,calc(100% - 32px))">
+<header class="top"><a class="brand" href="/" style="text-decoration:none;color:inherit"><img src="/logo.svg" alt="" width="44" height="44"><div><strong>Visitor Recognizer</strong><span>Works with Ring cameras</span></div></a>
+<nav aria-label="Account"><a class="button" href="/signin">Sign in</a> <a class="button primary" href="/signup">Create account</a></nav></header>
+
+<h1>Data flow and architecture</h1>
+<p class="muted">Updated December 17, 2026. How data moves between Ring, the Visitor Recognizer server, its database and your browser.</p>
+
+<section><h2>Diagram</h2>
+<svg viewBox="0 0 760 380" width="100%" role="img" aria-label="Data flow: Ring cloud sends signed webhooks and snapshots to the Visitor Recognizer server on Render; the server writes encrypted records to the Neon database; the customer's browser reads its own data over HTTPS." style="max-width:760px;background:#0f1d31;border-radius:12px">
+<defs><marker id="a" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#5fe0d8"/></marker></defs>
+<g font-family="system-ui,sans-serif" font-size="13" fill="#f1f6fc">
+<rect x="20" y="30" width="200" height="110" rx="10" fill="#13233a" stroke="#2b4260"/>
+<text x="120" y="58" text-anchor="middle" font-weight="700">Ring cloud</text>
+<text x="120" y="80" text-anchor="middle">oauth.ring.com</text><text x="120" y="98" text-anchor="middle">api.amazonvision.com</text><text x="120" y="116" text-anchor="middle">(events, snapshots)</text>
+<rect x="280" y="30" width="220" height="230" rx="10" fill="#13233a" stroke="#5fe0d8"/>
+<text x="390" y="58" text-anchor="middle" font-weight="700">Visitor Recognizer server</text>
+<text x="390" y="78" text-anchor="middle">Render, United States</text>
+<text x="390" y="104" text-anchor="middle">1. verify HMAC webhook</text>
+<text x="390" y="124" text-anchor="middle">2. fetch snapshot</text>
+<text x="390" y="144" text-anchor="middle">3. black out privacy zones</text>
+<text x="390" y="164" text-anchor="middle">4. if consented: face match</text>
+<text x="390" y="184" text-anchor="middle">in memory only (YuNet,</text>
+<text x="390" y="204" text-anchor="middle">MobileFaceNet)</text>
+<text x="390" y="224" text-anchor="middle">5. encrypt AES-256-GCM</text>
+<rect x="560" y="30" width="180" height="110" rx="10" fill="#13233a" stroke="#2b4260"/>
+<text x="650" y="58" text-anchor="middle" font-weight="700">Neon Postgres</text>
+<text x="650" y="78" text-anchor="middle">AWS us-east-2, US</text><text x="650" y="98" text-anchor="middle">ciphertext only</text><text x="650" y="116" text-anchor="middle">hourly retention job</text>
+<rect x="560" y="200" width="180" height="90" rx="10" fill="#13233a" stroke="#2b4260"/>
+<text x="650" y="228" text-anchor="middle" font-weight="700">Customer browser</text>
+<text x="650" y="248" text-anchor="middle">signed in, own data only</text><text x="650" y="266" text-anchor="middle">polls every 5 s</text>
+<line x1="220" y1="70" x2="276" y2="70" stroke="#5fe0d8" stroke-width="2" marker-end="url(#a)"/>
+<text x="248" y="62" text-anchor="middle" font-size="11">webhook</text>
+<line x1="276" y1="115" x2="222" y2="115" stroke="#5fe0d8" stroke-width="2" marker-end="url(#a)"/>
+<text x="248" y="134" text-anchor="middle" font-size="11">image</text>
+<line x1="500" y1="85" x2="556" y2="85" stroke="#5fe0d8" stroke-width="2" marker-end="url(#a)"/>
+<text x="528" y="78" text-anchor="middle" font-size="11">TLS</text>
+<line x1="556" y1="245" x2="504" y2="245" stroke="#5fe0d8" stroke-width="2" marker-end="url(#a)"/>
+<text x="530" y="238" text-anchor="middle" font-size="11">HTTPS</text>
+<text x="390" y="300" text-anchor="middle" fill="#b4c3d6">Nothing is sent to any other service. No live view, video or audio.</text>
+<text x="390" y="322" text-anchor="middle" fill="#b4c3d6">Templates of non-enrolled faces are never written anywhere.</text>
+</g></svg></section>
+
+<section><h2>Systems</h2><ul>
+<li><strong>Ring cloud</strong> (Ring LLC / Amazon): account linking (OAuth), signed webhooks for doorbell presses and motion, and the image download API for one still snapshot per event. Visitor Recognizer never uses live view, video download or audio.</li>
+<li><strong>Visitor Recognizer server</strong>: one Node.js service with a Python image step, hosted on Render in the United States. It keeps no customer data on disk; images are processed in memory.</li>
+<li><strong>Database</strong>: Postgres on Neon (AWS us-east-2, United States). Every record and snapshot is encrypted with AES-256-GCM before it is written; the key is held only in the server environment.</li>
+<li><strong>Customer browser</strong>: the signed-in customer sees only their own records, over HTTPS.</li></ul></section>
+
+<section><h2>Arrival flow</h2><ol>
+<li>Ring sends a webhook (doorbell press or motion) to <code>/ring/webhook</code>. The server verifies its HMAC-SHA256 signature, answers at once, and processes it in the background.</li>
+<li>The arrival is saved immediately as "New arrival, getting snapshot" so the dashboard shows it within seconds.</li>
+<li>The server requests the snapshot for that moment from Ring, blacks out the camera's privacy zones, and stores the masked image encrypted with the arrival.</li>
+<li>The customer's open dashboard checks for changes every 5 seconds and shows the update without a reload.</li>
+<li>Arrivals and snapshots are deleted by a server-side job 30 days after the arrival, or earlier when the customer deletes one arrival, all data or the account. The database provider's 6-hour change history holds only ciphertext and ages out within 6 hours; there are no other copies or backups.</li>
+<li>Access: only the signed-in customer who owns the Ring account. The operator has no tool to view snapshots; access is checked on every request.</li></ol></section>
+
+<section><h2>Facial recognition flow (only if the customer turned it on)</h2><ol>
+<li><strong>Enrollment:</strong> the customer gives the enrollee the written notice shown in the app, gets their informed written consent, ticks the required confirmation and uploads one photo (or picks an arrival). The server finds the face (YuNet detector, OpenCV), aligns it, computes a 128-number face template (MobileFaceNet, Google LiteRT) in memory, stores only the encrypted template with the name, consent method, notice version and time, and discards the photo.</li>
+<li><strong>Matching:</strong> for each arrival snapshot, templates are computed in memory for the faces found and compared only with that customer's own enrolled templates (cosine similarity, threshold 0.50, 0.05 margin between names).</li>
+<li><strong>People who are not enrolled:</strong> their templates are zeroed and discarded right after the comparison and are never written to the database, disk or logs. Only a count of unknown faces is saved.</li>
+<li><strong>Deletion:</strong> deleting a person, turning recognition off, deleting data or the account removes templates immediately. Templates are also deleted automatically 30 days after Ring is disconnected, one year after the last sign-in, or within 30 days of a verified request from the enrollee.</li>
+<li>No third-party face or AI service is used; no face data leaves the server and database.</li></ol></section>
+<footer class="foot"><a href="/">Home</a> · <a href="/privacy.html">Privacy</a> · <a href="/terms.html">Terms</a> · <a href="/support.html">Support</a> · <a href="/security.html">Security</a> · <a href="/data-flow.html">Data flow</a><br>Visitor Recognizer is an independent app by Aoi Corp. It is not made, sponsored or endorsed by Ring LLC or Amazon. Ring is a trademark of Ring LLC.</footer>
+</main>
+</body>
+</html>

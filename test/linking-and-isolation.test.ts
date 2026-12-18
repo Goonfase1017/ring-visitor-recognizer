@@ -42,6 +42,8 @@ async function linkViaRing(browser: Browser, acct: typeof A, partnerEmail: strin
   assert.equal(page.status, 200);
   assert.match(page.text, /Create your Visitor Recognizer account/);
   assert.match(page.text, /Sign in/);
+  // UX: the email fields are pre-filled with the Ring email from the matched (unclaimed) token.
+  assert.ok(page.text.includes(`value="${acct.email}"`), "email pre-filled from Ring");
   // Nothing is matched or claimed before sign-in.
   assert.ok(!ring.requests.some((r) => r.path === "/v1/accounts/me/app-integrations" && r.headers.authorization === `Bearer ${acct.access}`));
   assert.ok((await app.ctx.repo.pendingTokens()).some((p) => p.id === acct.accountId));

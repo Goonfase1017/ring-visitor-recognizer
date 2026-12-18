@@ -237,7 +237,9 @@ export function createApp({ store, faces }: AppDeps) {
           return res.status(409).send(otherRingAccountPage(req.user.data.email, formCsrf(req, res), p));
         }
       }
-      res.send(linkPage({ ...p, csrf: formCsrf(req, res), signedInEmail: req.user?.data.email }));
+      // Pre-fill the email fields with the customer's Ring email (server-side, never in a URL).
+      const email = req.user ? undefined : await linking.prefillEmail(p.nonce, p.time).catch(() => undefined);
+      res.send(linkPage({ ...p, csrf: formCsrf(req, res), signedInEmail: req.user?.data.email, email }));
     } catch (err) {
       next(err);
     }
