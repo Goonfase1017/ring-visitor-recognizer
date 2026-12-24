@@ -1,6 +1,6 @@
 import { Pool } from "pg";
 import { decrypt, encrypt } from "../secure";
-import { Collection, DocMeta, Query, Store, StoredDoc } from "./types";
+import { BlobInfo, Collection, DocMeta, Query, Store, StoredDoc } from "./types";
 
 /**
  * Postgres backend, used automatically when DATABASE_URL is set. Document bodies and blobs are
@@ -120,6 +120,11 @@ export class PgStore implements Store {
     if (!parts.length) throw new Error("refusing unscoped blob delete");
     const r = await this.pool.query(`delete from vr_blobs where ${parts.join(" and ")}`, args);
     return r.rowCount ?? 0;
+  }
+
+  async listBlobs(): Promise<BlobInfo[]> {
+    const r = await this.pool.query("select id, user_id, created_at, octet_length(data) as size from vr_blobs order by created_at desc, id");
+    return r.rows.map((x: any) => ({ id: x.id, userId: x.user_id, createdAt: Number(x.created_at), size: Number(x.size) }));
   }
 
   async close() {

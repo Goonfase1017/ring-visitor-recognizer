@@ -34,6 +34,13 @@ export interface Query {
   createdBefore?: number;
 }
 
+export interface BlobInfo {
+  id: string;
+  userId: string;
+  createdAt: number;
+  size: number;
+}
+
 export interface Store {
   readonly kind: "file" | "postgres";
   init(): Promise<void>;
@@ -49,6 +56,8 @@ export interface Store {
   getBlob(id: string, userId: string): Promise<Buffer | null>;
   deleteBlob(id: string): Promise<void>;
   deleteBlobsWhere(query: { userId?: string; createdBefore?: number }): Promise<number>;
+  /** Metadata of every blob (never the bytes), newest first. Used for the storage budget. */
+  listBlobs(): Promise<BlobInfo[]>;
   close(): Promise<void>;
 }
 

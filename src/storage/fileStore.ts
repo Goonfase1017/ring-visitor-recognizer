@@ -1,7 +1,7 @@
 import { promises as fs } from "fs";
 import path from "path";
 import { decrypt, encrypt } from "../secure";
-import { Collection, DocMeta, Query, Store, StoredDoc, matches } from "./types";
+import { BlobInfo, Collection, DocMeta, Query, Store, StoredDoc, matches } from "./types";
 
 interface Row extends DocMeta {
   id: string;
@@ -152,6 +152,15 @@ export class FileStore implements Store {
     }
     if (n) await this.persist();
     return n;
+  }
+
+  async listBlobs(): Promise<BlobInfo[]> {
+    const out: BlobInfo[] = [];
+    for (const [id, m] of this.blobs) {
+      const size = await fs.stat(this.blobFile(id)).then((st) => st.size, () => 0);
+      out.push({ id, userId: m.userId, createdAt: m.createdAt, size });
+    }
+    return out.sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? -1 : 1));
   }
 
   async close() {

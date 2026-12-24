@@ -44,7 +44,11 @@ for zone in opts.get("zones") or []:
         cv2.fillPoly(rgb, [pts], (0, 0, 0))
 
 bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
-ok, jpeg = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+# The stored arrival snapshot is downscaled (longest side <= 1280 px) and re-encoded at quality 75 so
+# a month of arrivals fits the database; detection/recognition below still run on the full frame.
+store_scale = min(1.0, float(opts.get("storeMaxSide", 1280)) / max(h, w))
+store_img = cv2.resize(bgr, None, fx=store_scale, fy=store_scale, interpolation=cv2.INTER_AREA) if store_scale < 1 else bgr
+ok, jpeg = cv2.imencode(".jpg", store_img, [int(cv2.IMWRITE_JPEG_QUALITY), int(opts.get("storeQuality", 75))])
 masked_b64 = base64.b64encode(jpeg.tobytes()).decode("ascii") if ok else None
 
 max_faces = int(opts.get("maxFaces", 5))

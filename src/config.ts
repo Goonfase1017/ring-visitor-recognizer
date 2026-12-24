@@ -44,6 +44,9 @@ export function loadConfig() {
 
     // Retention
     RETENTION_DAYS: Number(env.RETENTION_DAYS) || 30,
+    // Total size cap for stored arrival snapshots (MB). Oldest snapshots are deleted first when it is
+    // exceeded, so the database never fills up (a full database blocks Ring linking and webhooks).
+    SNAPSHOT_STORAGE_MAX_MB: Number(env.SNAPSHOT_STORAGE_MAX_MB) || 300,
     AUDIT_RETENTION_DAYS: Number(env.AUDIT_RETENTION_DAYS) || 365,
     // Face templates of an account nobody has signed in to for this long are deleted automatically.
     TEMPLATE_INACTIVITY_DAYS: Number(env.TEMPLATE_INACTIVITY_DAYS) || 365,

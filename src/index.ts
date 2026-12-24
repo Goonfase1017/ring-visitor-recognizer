@@ -4,6 +4,7 @@ import { PythonFaceEngine } from "./face";
 import { encryptionEnabled } from "./secure";
 import { createStore } from "./storage";
 import type { AppContext } from "./app";
+import { enforceSnapshotBudget } from "./snapshots";
 
 /**
  * Listen first (so /health and Ring's Token Exchange URL answer as soon as the process is up),
@@ -45,6 +46,7 @@ async function start() {
   every(60_000, () => c.linking.cleanupPending()); // unclaimed tokens > 15 min
   every(5 * 60_000, () => c.linking.completePendingIntegrations());
   every(3600_000, () => retention(c));
+  every(10 * 60_000, () => enforceSnapshotBudget(c));
   every(6 * 3600_000, () => c.tokens.refreshDue()); // each link refreshed roughly daily
   setTimeout(() => void retention(c).catch(() => undefined), 5_000).unref();
   setTimeout(() => void c.tokens.refreshDue().catch(() => undefined), 30_000).unref();
@@ -100,5 +102,7 @@ export async function retention(c: AppContext) {
     if (e.data.status !== "processing" || !e.userId) continue;
     await c.repo.updateEvent(e.userId, e.id, { ...e.data, status: "unavailable", note: "Ring didn't have a snapshot for this moment." });
   }
+  await enforceSnapshotBudget(c);
   if (events || blobs) console.log(`Retention: deleted ${events} arrivals and ${blobs} snapshots older than ${CONFIG.RETENTION_DAYS} days.`);
 }
+
