@@ -39,6 +39,8 @@ export interface RingAccount {
   devices: { id: string; name: string; e2ee?: boolean; state?: string }[];
   /** Snapshot body served for this account's devices */
   image: string | Buffer;
+  /** Subscriptions API answer for this account (default: one active paid plan); "error" answers 503. */
+  subscriptions?: unknown[] | "error";
 }
 
 /** Local stand-in for oauth.ring.com + api.amazonvision.com that records every request. */
@@ -126,6 +128,8 @@ export class MockRing {
           });
         }
         if (url.pathname === "/v1/accounts/me/subscriptions" && req.method === "GET") {
+          if (a.subscriptions === "error") return json(503, { errors: [{ status: "503", code: "SERVICE_UNAVAILABLE" }] });
+          if (a.subscriptions) return json(200, { data: a.subscriptions, meta: { time: new Date().toISOString() } });
           return json(200, { data: [{ id: "sub-directed-1", type: "subscriptions", attributes: { sub_type: "paid", status: "active", plan_id: "p1", expires_at: "2027-01-17T00:00:00Z", created_at: "2026-12-17T00:00:00Z" } }], meta: { time: new Date().toISOString() } });
         }
         const m = /^\/v1\/devices\/([^/]+)\/media\/image\/download$/.exec(url.pathname);

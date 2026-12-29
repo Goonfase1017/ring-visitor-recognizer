@@ -29,6 +29,15 @@ export function loadConfig() {
     RING_HTTP_TIMEOUT_MS: Number(env.RING_HTTP_TIMEOUT_MS) || 8000,
     RING_MANAGE_URL: "https://account.ring.com/account/integrations",
 
+    // Plan enforcement. "off" (default) until the app is published on the Ring Appstore: every linked
+    // customer gets full access, because Ring cannot sell the plan (and its Subscriptions API returns no
+    // plan) before publishing. Set to "on" at publish. See src/billing.ts.
+    BILLING_ENFORCEMENT: (env.BILLING_ENFORCEMENT ?? "off").trim().toLowerCase() === "on" ? "on" : "off",
+    // Ring certification reviewers keep full access even when enforcement is on (domain or any subdomain).
+    REVIEWER_EMAIL_DOMAINS: (env.REVIEWER_EMAIL_DOMAINS ?? "developer.ring.com")
+      .split(",").map((s) => s.trim().toLowerCase().replace(/^@/, "")).filter(Boolean),
+    REVIEWER_EMAILS: (env.REVIEWER_EMAILS ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean),
+
     SUPPORT_EMAIL: env.SUPPORT_EMAIL || "mussadrammeh@protonmail.com",
 
     // Security

@@ -20,6 +20,7 @@ import { EventProcessor, recognitionAllowedForState } from "./processor";
 import { ArrivalEvent, RECOGNITION_CONSENT_VERSION, Repo, User } from "./repo";
 import { checkLinkTime, isWellFormedNonce } from "./ring/nonce";
 import { getSubscriptions, RingSubscription } from "./ring/api";
+import { decideAccess, enforcementOn } from "./billing";
 import { verifyWebhookSignature } from "./ring/signature";
 import { TokenManager } from "./ring/tokens";
 import { encryptionEnabled, hashPassword, maskEmail, randomToken, safeEqual, sha256Hex, verifyPassword } from "./secure";
@@ -428,25 +429,49 @@ export function createApp({ store, faces }: AppDeps) {
 
   /**
    * Plan status from Ring's Subscriptions Query API (purchases and cancellations happen in the Ring
-   * app). Cached per customer for 5 minutes; subscription IDs are never sent to the browser.
+   * app) plus the access decision (src/billing.ts). Cached per customer for 5 minutes; subscription
+   * IDs and Ring emails are never sent to the browser.
    */
-  const subCache = new Map<string, { at: number; value: unknown }>();
-  api.get("/subscription", wrap(async (req, res) => {
-    const hit = subCache.get(uid(req));
-    if (hit && Date.now() - hit.at < 5 * 60_000) return res.json(hit.value);
-    const links = (await repo.linksForUser(uid(req))).filter((l) => l.data.status === "active");
-    if (!links.length) return res.json({ available: false, subscriptions: [] });
-    let subs: RingSubscription[] = [];
+  type PlanView = { available: boolean; subscriptions: { type: string; status: string; expiresAt: string | null }[]; enforcement: "on" | "off"; access: boolean; reason: string };
+  const subCache = new Map<string, { at: number; value: PlanView }>();
+  async function planFor(userId: string): Promise<PlanView> {
+    const hit = subCache.get(userId);
+    // Granted access is cached for 5 minutes; a no-plan answer only for 30 seconds, so a new purchase shows quickly.
+    if (hit && Date.now() - hit.at < (hit.value.access ? 5 * 60_000 : 30_000)) return hit.value;
+    const links = (await repo.linksForUser(userId)).filter((l) => l.data.status === "active");
+    const enforcement = enforcementOn() ? "on" : "off";
+    if (!links.length) {
+      const d = decideAccess({ linked: false, ringEmails: [], subs: [] });
+      return { available: false, subscriptions: [], enforcement, ...d };
+    }
+    let subs: RingSubscription[] | null = [];
     try {
-      for (const l of links) subs = subs.concat(await tokens.withToken(l.id, (tok) => getSubscriptions(tok, l.id)));
+      for (const l of links) subs = subs!.concat(await tokens.withToken(l.id, (tok) => getSubscriptions(tok, l.id)));
     } catch (err) {
       console.warn("Subscriptions query failed:", (err as Error).message);
-      return res.json({ available: false, subscriptions: [] });
+      subs = null;
     }
-    const value = { available: true, subscriptions: subs.map((s) => ({ type: s.subType, status: s.status, expiresAt: s.expiresAt })) };
-    subCache.set(uid(req), { at: Date.now(), value });
-    res.json(value);
+    const d = decideAccess({ linked: true, ringEmails: links.map((l) => l.data.email || ""), subs });
+    const value: PlanView = {
+      available: subs !== null,
+      subscriptions: (subs ?? []).map((s) => ({ type: s.subType, status: s.status, expiresAt: s.expiresAt })),
+      enforcement,
+      ...d,
+    };
+    // A failed lookup is not cached, so the next request tries Ring again.
+    if (subs !== null) subCache.set(userId, { at: Date.now(), value });
+    return value;
+  }
+  api.get("/subscription", wrap(async (req, res) => {
+    res.json(await planFor(uid(req)));
   }));
+  /** Paid features (arrival log, snapshots, turning on recognition, enrolling). Deleting and exporting data is never gated. */
+  const requirePlan = (req: Request, res: Response, next: NextFunction) => {
+    if (!enforcementOn()) return next();
+    planFor(uid(req as Authed))
+      .then((p) => (p.access ? next() : res.status(402).json({ error: "subscription_required", message: "You have no active plan. Subscribe from the Visitor Recognizer listing in the Ring Appstore." })))
+      .catch(next);
+  };
 
   api.post("/ring/refresh-devices", wrap(async (req, res) => {
     let n = 0;
@@ -488,14 +513,14 @@ export function createApp({ store, faces }: AppDeps) {
    * Cheap change marker for the dashboard's auto-refresh: the browser polls this every few seconds
    * and reloads the arrival list only when it changes (new arrival, snapshot ready, result in).
    */
-  api.get("/events/changes", wrap(async (req, res) => {
+  api.get("/events/changes", requirePlan, wrap(async (req, res) => {
     const recent = await repo.events(uid(req), 25);
     const total = await store.count("events", { userId: uid(req) });
     const marker = sha256Hex(`${total}|` + recent.map((e) => `${e.id}:${e.data.status}:${e.data.snapshotId ?? ""}:${e.data.recognized.length}`).join(",")).slice(0, 24);
     res.json({ marker, total, processing: recent.some((e) => e.data.status === "processing") });
   }));
 
-  api.get("/events", wrap(async (req, res) => {
+  api.get("/events", requirePlan, wrap(async (req, res) => {
     res.json((await repo.events(uid(req), 200)).map((e) => eventView(e.id, e.data)));
   }));
   api.delete("/events/:id", wrap(async (req, res) => {
@@ -503,7 +528,7 @@ export function createApp({ store, faces }: AppDeps) {
     await repo.audit(uid(req), "event_deleted", {});
     res.json({ deleted: true });
   }));
-  api.get("/media/:id", wrap(async (req, res) => {
+  api.get("/media/:id", requirePlan, wrap(async (req, res) => {
     const id = String(req.params.id);
     if (!/^[a-f0-9]{32}$/.test(id)) return res.status(404).end();
     const bytes = await repo.snapshot(uid(req), id);
@@ -513,7 +538,7 @@ export function createApp({ store, faces }: AppDeps) {
   }));
 
   // ----- facial recognition consent (separate, explicit, revocable) -----------------------------
-  api.post("/consent", wrap(async (req, res) => {
+  api.post("/consent", requirePlan, wrap(async (req, res) => {
     if (req.body?.agree !== true || req.body?.version !== RECOGNITION_CONSENT_VERSION) {
       return res.status(400).json({ error: "Tick the box to agree before turning on facial recognition." });
     }
@@ -562,7 +587,7 @@ export function createApp({ store, faces }: AppDeps) {
     );
   }));
 
-  api.post("/visitors", wrap(async (req, res) => {
+  api.post("/visitors", requirePlan, wrap(async (req, res) => {
     const userId = uid(req);
     if (!req.user!.data.recognitionConsent) return res.status(403).json({ error: "Turn on facial recognition first." });
     const name = str(req.body?.name, 80).trim();

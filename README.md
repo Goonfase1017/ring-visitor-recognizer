@@ -52,6 +52,26 @@ Public pages: `/`, `/support.html`, `/privacy.html`, `/terms.html`, `/security.h
 | `RETENTION_DAYS` | no | Arrivals/snapshots retention, default 30 |
 | `APP_NAME`, `SUPPORT_EMAIL` | no | Display values |
 | `RECOGNITION_BLOCKED_STATES` | no | Default `IL,TX,WA`: no facial recognition for cameras Ring locates in these states |
+| `BILLING_ENFORCEMENT` | no | `off` (default) or `on`. See "Plan and certification access" |
+| `REVIEWER_EMAIL_DOMAINS` | no | Default `developer.ring.com` (and every subdomain, e.g. `certagent.developer.ring.com`): Ring accounts on these domains always have full access |
+| `REVIEWER_EMAILS` | no | Extra comma-separated Ring account emails that always have full access (e.g. a Ring reviewer with another address) |
+
+## Plan and certification access
+
+Visitor Recognizer is a paid app (US$5/month per location, sold and billed by Ring). Before an app is
+published Ring cannot sell its plan, and the Subscriptions API returns no subscription for staging
+users and certification reviewers (Ring docs: billing.html#testing-subscriptions, developer-faq Q7).
+Ring QA asks paid apps to let reviewers use the full app with the subscription gate bypassed
+(community.amazondeveloper.com/t/ring-certify-process/28380). Logic: `src/billing.ts`.
+
+- `BILLING_ENFORCEMENT=off` (default, until published): every linked customer has every feature. The
+  dashboard says "Full access: not yet sold in the Ring Appstore" and still shows the price.
+- `BILLING_ENFORCEMENT=on` (set in Render at publish, then Manual Deploy): the arrival log, snapshots,
+  turning recognition on and enrolling require an active paid plan or trial from Ring (API answers
+  `402 subscription_required` otherwise; the dashboard shows "You have no active plan..."). Export,
+  deletion and turning recognition off are never gated. Exceptions that keep full access: Ring accounts
+  on `REVIEWER_EMAIL_DOMAINS` / `REVIEWER_EMAILS`, and any customer while Ring's Subscriptions API cannot
+  be reached (fail open).
 
 ## Develop
 

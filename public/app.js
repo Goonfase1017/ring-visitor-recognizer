@@ -30,6 +30,7 @@
     });
     if (res.status === 401) { location.href = "/signin?next=/app"; throw new Error("Signed out"); }
     const data = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
+    if (res.status === 402) { const e = new Error((data && data.message) || "You have no active plan. Subscribe from the Visitor Recognizer listing in the Ring Appstore."); e.code = "subscription_required"; throw e; }
     if (!res.ok) throw new Error((data && data.error) || "Something went wrong. Please try again.");
     return data;
   }
@@ -143,9 +144,11 @@
       const active = (s.subscriptions || []).filter((x) => x.status === "active");
       const paid = active.find((x) => x.type === "paid");
       const trial = active.find((x) => x.type === "trial");
-      if (!s.available) state = "Plan status is not available right now. ";
-      else if (paid) state = `Your plan is active${paid.expiresAt ? ` and renews on ${day(paid.expiresAt)}` : ""}. `;
+      if (paid) state = `Your plan is active${paid.expiresAt ? ` and renews on ${day(paid.expiresAt)}` : ""}. `;
       else if (trial) state = `You are on a free trial${trial.expiresAt ? ` until ${day(trial.expiresAt)}` : ""}. It converts to the paid plan automatically when it ends; to avoid being charged, cancel in Ring My Apps before then. `;
+      else if (s.reason === "prerelease") state = "Full access: Visitor Recognizer is not yet sold in the Ring Appstore, so every feature is enabled at no charge and no plan is needed. When it is published, a plan will be required. ";
+      else if (s.reason === "reviewer") state = "Full access for Ring certification review: every feature is enabled at no charge. ";
+      else if (!s.available) state = "Plan status is not available right now, so all features stay on. ";
       else if ((s.subscriptions || []).length) state = "Your subscription has ended. To use Visitor Recognizer again, subscribe from its Ring Appstore listing. ";
       else state = "You have no active plan. Subscribe from the Visitor Recognizer listing in the Ring Appstore. ";
     }
@@ -187,8 +190,13 @@
   let liveNote = "";
   let liveNoteUntil = 0;
   async function loadEvents() {
-    const list = await api("/events");
     const box = $("events");
+    let list;
+    try { list = await api("/events"); } catch (e) {
+      if (e.code !== "subscription_required") throw e;
+      box.replaceChildren(el("p", { class: "notice" }, "Arrivals are part of the Visitor Recognizer plan. " + e.message));
+      return;
+    }
     const keep = new Set(list.map((e) => e.snapshotUrl).filter(Boolean));
     for (const [url, u] of snapCache) if (!keep.has(url)) { URL.revokeObjectURL(u); snapCache.delete(url); }
     const fresh = shownIds ? list.filter((e) => !shownIds.has(e.id)) : [];
@@ -244,6 +252,7 @@
     try {
       const res = await fetch("/api/events/changes", { credentials: "same-origin", cache: "no-store" });
       if (res.status === 401) { location.href = "/signin?next=/app"; return; }
+      if (res.status === 402) { $("live").textContent = "Paused: no active plan"; return schedulePoll(60000); }
       if (!res.ok) throw new Error("status " + res.status);
       const c = await res.json();
       const recovered = failures > 0;
